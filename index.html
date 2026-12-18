@@ -18,7 +18,7 @@ code{background:#eee;padding:1px 4px}
 </head>
 <body>
 <h1>TP7 host 1: passkey create (security lab page, made-up data only)</h1>
-<p>Build <code>tp7-h1-v1</code>. This page is at <code id="origin"></code>. Extension passkey hook on this page: <b id="hook"></b>.</p>
+<p>Build <code>tp7-h1-v2</code>. This page is at <code id="origin"></code>. Extension passkey hook on this page: <b id="hook"></b>.</p>
 
 <div class="box">
 <p><b>What to do here:</b> press the big button once. LastPass shows its own "save passkey" prompt.
@@ -47,7 +47,7 @@ appears instead of the LastPass prompt, press <b>Cancel</b> in it and stop.</p>
 
   function ms() { return Math.round(performance.now() - t0); }
   function log(s) { el("log").textContent += new Date().toISOString().slice(11, 23) + " " + s + "\n"; }
-  function status(cls, s) { var e = el("status"); e.className = cls; e.textContent = s; }
+  function status(cls, s) { var e = el("status"); e.className = cls; e.textContent = s; document.title = "TP7H1 hook=" + (typeof window.__nativeCredentialsCreate === "function" ? 1 : 0) + " " + s; }
   function rnd(n) { var a = new Uint8Array(n); crypto.getRandomValues(a); return a; }
   function b64u(buf) {
     var a = new Uint8Array(buf), s = "", i;
@@ -73,6 +73,7 @@ appears instead of the LastPass prompt, press <b>Cancel</b> in it and stop.</p>
   var q = new URLSearchParams(location.search);
   el("uname").value = q.get("u") || ("tp7-one-" + b64u(rnd(3)).toLowerCase().replace(/[^a-z0-9]/g, "z") + "@example.test");
   show();
+  status("wait", "IDLE: nothing created yet.");
 
   // The extension's reply is posted on this window. Seeing it here lets the page
   // stop before the browser's own passkey window would open.
