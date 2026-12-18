@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="robots" content="noindex,nofollow">
+<title>TP7 host 1: passkey create (lab)</title>
+<style>
+body{font:16px/1.45 Arial,sans-serif;max-width:860px;margin:24px auto;padding:0 16px;color:#111}
+h1{font-size:22px}
+button{font-size:20px;padding:14px 22px;margin:8px 8px 8px 0;cursor:pointer}
+input[type=text]{font-size:16px;padding:6px;width:340px}
+.box{border:2px solid #444;padding:12px;margin:14px 0;background:#f6f6f6}
+#status{font-size:20px;font-weight:bold}
+#log{white-space:pre-wrap;font:13px/1.4 Consolas,monospace;background:#111;color:#ddd;padding:10px;min-height:80px}
+.ok{color:#0a6b0a}.bad{color:#b00020}.wait{color:#8a5a00}
+code{background:#eee;padding:1px 4px}
+</style>
+</head>
+<body>
+<h1>TP7 host 1: passkey create (security lab page, made-up data only)</h1>
+<p>Build <code>tp7-h1-v1</code>. This page is at <code id="origin"></code>. Extension passkey hook on this page: <b id="hook"></b>.</p>
+
+<div class="box">
+<p><b>What to do here:</b> press the big button once. LastPass shows its own "save passkey" prompt.
+Press <b>Save</b> in that LastPass prompt. Then wait until the line below says DONE.</p>
+<p>Do not type anything. If a Windows Security, Windows Hello or Chrome "use a passkey / security key" window
+appears instead of the LastPass prompt, press <b>Cancel</b> in it and stop.</p>
+<p>Made-up user name for this passkey: <input type="text" id="uname" spellcheck="false"></p>
+<button id="create">Create passkey</button>
+<button id="cancel" disabled>Cancel request</button>
+</div>
+
+<p id="status" class="wait">IDLE: nothing created yet.</p>
+<div class="box">
+<p>Credential id (last one made on this page): <code id="cid">none</code></p>
+<p>Host 2 test link: <a id="h2link" href="#">not ready</a></p>
+<p>All ids made in this browser profile: <code id="all">none</code></p>
+</div>
+<div id="log"></div>
+
+<script>
+(function () {
+  "use strict";
+  var KEY = "tp7ids";
+  var el = function (id) { return document.getElementById(id); };
+  var t0 = 0, ac = null, busy = false, declined = false;
+
+  function ms() { return Math.round(performance.now() - t0); }
+  function log(s) { el("log").textContent += new Date().toISOString().slice(11, 23) + " " + s + "\n"; }
+  function status(cls, s) { var e = el("status"); e.className = cls; e.textContent = s; }
+  function rnd(n) { var a = new Uint8Array(n); crypto.getRandomValues(a); return a; }
+  function b64u(buf) {
+    var a = new Uint8Array(buf), s = "", i;
+    for (i = 0; i < a.length; i++) { s += String.fromCharCode(a[i]); }
+    return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=/g, "");
+  }
+  function load() { try { return JSON.parse(localStorage.getItem(KEY) || "[]"); } catch (e) { return []; } }
+  function show() {
+    var ids = load();
+    el("all").textContent = ids.length ? ids.map(function (x) { return x.user + " = " + x.id; }).join(" | ") : "none";
+    if (ids.length) {
+      var last = ids[ids.length - 1];
+      el("cid").textContent = last.id;
+      var url = "https://x" + location.hostname + "/?cid=" + encodeURIComponent(last.id);
+      el("h2link").href = url; el("h2link").textContent = url;
+    }
+  }
+
+  el("origin").textContent = location.origin;
+  var hooked = typeof window.__nativeCredentialsCreate === "function";
+  el("hook").textContent = hooked ? "present" : "NOT present";
+  el("hook").className = hooked ? "ok" : "bad";
+  var q = new URLSearchParams(location.search);
+  el("uname").value = q.get("u") || ("tp7-one-" + b64u(rnd(3)).toLowerCase().replace(/[^a-z0-9]/g, "z") + "@example.test");
+  show();
+
+  // The extension's reply is posted on this window. Seeing it here lets the page
+  // stop before the browser's own passkey window would open.
+  window.addEventListener("message", function (ev) {
+    if (ev.origin !== location.origin || !ev.data || typeof ev.data !== "object") { return; }
+    var d = ev.data;
+    if (typeof d.type === "string") { log("request handed to the extension after " + ms() + " ms (type " + d.type + ")"); return; }
+    if ("response" in d && busy) {
+      var r = d.response, has = !!(r && r.credential);
+      log("extension answered after " + ms() + " ms: credential " + (has ? "present" : "absent") +
+          (r && r.cancelWithoutNative ? " (cancelled in LastPass)" : "") + (r === undefined ? " (no reply object)" : ""));
+      if (!has && ac) { declined = true; ac.abort(); }
+    }
+  });
+
+  el("cancel").addEventListener("click", function () { if (ac) { declined = true; ac.abort(); } });
+
+  el("create").addEventListener("click", function () {
+    if (busy) { return; }
+    if (!hooked && q.get("force") !== "1") {
+      status("bad", "STOP: the LastPass passkey hook is not on this page. Nothing was requested.");
+      return;
+    }
+    var name = el("uname").value.trim();
+    if (!name) { status("bad", "STOP: user name is empty."); return; }
+    busy = true; declined = false; t0 = performance.now(); ac = new AbortController();
+    el("create").disabled = true; el("cancel").disabled = false;
+    status("wait", "WAITING: press Save in the LastPass prompt (user name " + name + ").");
+    log("create called, rp.id " + location.hostname + ", user " + name);
+    var opts = {
+      publicKey: {
+        rp: { id: location.hostname, name: "TP7 lab" },
+        user: { id: rnd(16), name: name, displayName: name },
+        challenge: rnd(32),
+        pubKeyCredParams: [{ type: "public-key", alg: -7 }],
+        authenticatorSelection: { residentKey: "required", userVerification: "discouraged" },
+        attestation: "none",
+        timeout: 180000
+      },
+      signal: ac.signal
+    };
+    var finish = function () { busy = false; ac = null; el("create").disabled = false; el("cancel").disabled = true; };
+    navigator.credentials.create(opts).then(function (c) {
+      if (!c) {
+        status("bad", declined ? "NOT SAVED: LastPass did not take the request or it was cancelled (see log)." : "NOT SAVED: empty result.");
+        log("result: null after " + ms() + " ms");
+        finish(); return;
+      }
+      var tr = "";
+      try { tr = c.response.getTransports().join(","); } catch (e) { tr = "n/a"; }
+      var ids = load(); ids.push({ user: name, id: c.id, at: new Date().toISOString() });
+      localStorage.setItem(KEY, JSON.stringify(ids));
+      log("result after " + ms() + " ms: id " + c.id + ", attachment " + c.authenticatorAttachment + ", transports " + tr);
+      status("ok", "DONE: passkey made for " + name + ". Credential id: " + c.id);
+      show(); finish();
+    }, function (e) {
+      status("bad", "NOT SAVED: " + (e && e.name) + " " + (e && e.message));
+      log("error after " + ms() + " ms: " + (e && e.name) + " " + (e && e.message));
+      finish();
+    });
+  });
+})();
+</script>
+</body>
+</html>
